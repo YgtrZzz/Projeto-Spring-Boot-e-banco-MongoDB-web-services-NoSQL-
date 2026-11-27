@@ -1,224 +1,119 @@
 # Workshop Spring Boot + MongoDB
 
-Projeto prático baseado no capítulo **Projeto MongoDB com Spring Boot** e no **Nivelamento sobre NoSQL e MongoDB** do curso *Programação Orientada a Objetos com Java* (Prof. Dr. Nelio Alves — Educandoweb), estruturado com **Spring Boot 4** e **Java 25 LTS**.
+API RESTful para gerenciamento de **usuários**, **postagens** e **comentários**, desenvolvida com **Spring Boot 4**, **Java 25** e **MongoDB**. O projeto aplica modelagem orientada a documentos (objetos aninhados e referências `@DBRef`), padrão DTO, tratamento global de exceções e consultas personalizadas com Spring Data MongoDB.
 
 ---
 
-## 1. O que é este projeto?
+## Tecnologias utilizadas
 
-Uma **API RESTful** de um domínio de publicações/blog social composta por **Usuários (`User`)**, **Postagens (`Post`)** e **Comentários (`Comment`)**, persistida em um banco de dados NoSQL orientado a documentos (**MongoDB**).
-
-Mais do que um simples CRUD, o objetivo do projeto é ensinar **como pensar e modelar dados no paradigma orientado a documentos** em contraste com bancos relacionais (SQL), aplicando:
-
-- Operações completas de **CRUD** (Create, Read, Update, Delete) com padrão **DTO** e tratamento global de exceções HTTP.
-- Decisões arquiteturais entre **objetos aninhados (embedded documents)** e **referências (`@DBRef`)**.
-- Carga inicial automatizada da base de dados com `CommandLineRunner`.
-- Consultas personalizadas no MongoDB usando **Spring Data Query Methods**, anotações **`@Query` com `$regex`** e **consultas multicritério** combinando texto em campos aninhados e intervalos de datas (`$and`, `$or`, `$gte`, `$lte`).
-
----
-
-## 2. Base Teórica: Por que NoSQL e MongoDB?
-
-O material de nivelamento fundamenta a escolha do MongoDB em **dois grandes problemas** dos bancos relacionais tradicionais:
-
-1. **Incompatibilidade de impedância:** aplicações orientadas a objetos lidam com grafos de objetos em memória, enquanto bancos relacionais armazenam dados fragmentados em tabelas normalizadas. Frameworks ORM (como JPA/Hibernate) aliviam o trabalho do desenvolvedor, mas geram consultas pesadas com dezenas de `LEFT OUTER JOIN` e transações custosas que degradam performance.
-2. **Grande volume de dados e acessos (Escalabilidade):** escalar **verticalmente** (máquina única cada vez mais potente) tem limite físico e alto custo; escalar **horizontalmente** (cluster de máquinas menores) oferece menor custo, resiliência, virtualização e crescimento flexível — cenário no qual bancos relacionais tradicionais enfrentam forte dificuldade para manter `JOIN`s e transações distribuídas.
-
-### O conceito de Agregado
-
-No universo NoSQL, existem duas grandes famílias:
-- **Bancos orientados a agregados:** Chave-Valor (*Redis, Riak*), Documentos (*MongoDB, CouchDB*) e Família de Colunas (*Cassandra, HBase*).
-- **Bancos de grafos:** (*Neo4j*), voltados a relacionamentos altamente interconectados.
-
-> **Agregado** é um conjunto de objetos relacionados que desejamos tratar como uma única unidade.
-
-No MongoDB (modelo de documentos JSON/BSON), prioriza-se:
-
-```text
-Dados frequentemente acessados juntos  >  Normalização
-```
-
-Benefícios diretos:
-- Elimina boa parte da incompatibilidade de impedância (o documento já espelha a estrutura de objetos).
-- Funciona como unidade natural de **replicação e fragmentação (sharding)** — todos os dados do agregado ficam juntos no mesmo nó do cluster.
-- Garante **atomicidade no nível do agregado** (documento).
+- **Java 25** (LTS)
+- **Spring Boot 4.0.10**
+- **Spring WebMVC** (`spring-boot-starter-webmvc`)
+- **Spring Data MongoDB** (`spring-boot-starter-data-mongodb`)
+- **MongoDB** (banco NoSQL orientado a documentos)
+- **Maven Wrapper** (`mvnw` / `mvnw.cmd`)
+- **JUnit 5**, **Mockito** e **MockMvc** (testes automatizados)
 
 ---
 
-## 3. Decisão de Modelagem do Domínio
-
-O domínio conceitual possui três entidades:
-- Um `User` (`id`, `name`, `email`) pode criar vários `Post` (`0..*`).
-- Um `Post` (`id`, `date`, `title`, `body`) pertence a um `User` autor (`1`) e possui vários `Comment` (`0..*`).
-- Um `Comment` (`text`, `date`) pertence a um `Post` (`1`) e possui um `User` autor (`1`).
-
-### Comparação das 3 abordagens analisadas no material
-
-| Abordagem | Estrutura | Prós | Contras |
-| :--- | :--- | :--- | :--- |
-| **1. Relacional (SQL)** | 3 tabelas (`user`, `post`, `comment`) com chaves estrangeiras (`author_id`, `post_id`) | Sem redundância; integridade referencial rígida | Muitos `JOIN`s para montar um post com autor e comentários |
-| **2. Tudo Aninhado em `User`** | Coleção única `user` contendo `posts[]` e, dentro deles, `comments[]` | Uma única consulta carrega tudo do usuário | Documento cresce sem limite (risco ao teto de 16 MB do BSON); difícil consultar/buscar posts de forma independente |
-| **3. Modelo Híbrido (Adotado)** | **2 coleções (`user` e `post`)**: `Post` aninha `AuthorDTO` e `CommentDTO[]`; `User` referencia `Post` via `@DBRef(lazy = true)` | Posts independentes e pesquisáveis; leitura de um post já traz autor e comentários em 1 consulta; usuário carrega posts sob demanda | Pequena redundância controlada do nome do autor em `AuthorDTO` |
-
-### Representação JSON dos documentos no MongoDB (Modelo Adotado)
-
-**Coleção `user`:**
-```json
-{
-  "_id": "1001",
-  "name": "Maria Brown",
-  "email": "maria@gmail.com",
-  "posts": [
-    { "$ref": "post", "$id": "5001" },
-    { "$ref": "post", "$id": "5010" }
-  ]
-}
-```
-
-**Coleção `post`:**
-```json
-{
-  "_id": "5001",
-  "date": "2018-03-21T00:00:00Z",
-  "title": "Partiu viagem",
-  "body": "Vou viajar para São Paulo. Abraços!",
-  "author": {
-    "id": "1001",
-    "name": "Maria Brown"
-  },
-  "comments": [
-    {
-      "text": "Boa viagem mano!",
-      "date": "2018-03-21T00:00:00Z",
-      "author": { "id": "1013", "name": "Alex Green" }
-    },
-    {
-      "text": "Aproveite!",
-      "date": "2018-03-22T00:00:00Z",
-      "author": { "id": "1027", "name": "Bob Grey" }
-    }
-  ]
-}
-```
-
----
-
-## 4. Arquitetura em Camadas e Estrutura de Pastas
-
-```mermaid
-flowchart LR
-    Client["Aplicação Cliente\n(Postman / REST Client / Browser)"]
-    Rest["Controladores REST\n(resources)"]
-    Service["Camada de Serviço\n(services)"]
-    Repo["Acesso a Dados\n(repository)"]
-    DB[("MongoDB\nworkshop_mongo")]
-    Domain["Camada de Domínio & DTOs\n(domain / dto)"]
-
-    Client <--> Rest
-    Rest <--> Service
-    Service <--> Repo
-    Repo <--> DB
-    Rest -. usa .-> Domain
-    Service -. usa .-> Domain
-    Repo -. persiste .-> Domain
-```
-
-### Mapa de pacotes preparados
+## Estrutura do projeto
 
 ```text
 src/main/java/com/nelioalves/workshopmongo/
-├── WorkshopmongoApplication.java   # Classe principal (@SpringBootApplication)
-├── config/                         # Instantiation (CommandLineRunner — carga inicial)
-├── domain/                         # User (@Document, @DBRef) e Post (@Document)
-├── dto/                            # UserDTO, AuthorDTO, CommentDTO
-├── repository/                     # UserRepository e PostRepository (MongoRepository)
-├── services/                       # UserService e PostService
+├── WorkshopmongoApplication.java   # Ponto de entrada da aplicação
+├── config/                         # Carga inicial da base (Instantiation)
+├── domain/                         # Documentos MongoDB (User e Post)
+├── dto/                            # Projeções e objetos aninhados (UserDTO, AuthorDTO, CommentDTO)
+├── repository/                     # Interfaces MongoRepository e consultas personalizadas
+├── services/                       # Regras de negócio (UserService, PostService)
 │   └── exception/                  # ObjectNotFoundException
-└── resources/                      # UserResource e PostResource (@RestController)
-    ├── exception/                  # StandardError e ResourceExceptionHandler (@ControllerAdvice)
-    └── util/                       # URL (decodeParam e convertDate)
+└── resources/                      # Controladores REST (UserResource, PostResource)
+    ├── exception/                  # Tratamento global de erros (StandardError, ResourceExceptionHandler)
+    └── util/                       # Utilitário de decodificação de URL e conversão de datas
 ```
 
----
+### Modelo de dados
 
-## 5. Stack Tecnológica e Pontos de Atenção (Spring Boot 4 + Java 25)
-
-| Componente | Versão / Configuração | Observações |
-| :--- | :--- | :--- |
-| **Java** | OpenJDK 25 LTS | Já instalado no ambiente (`Zulu 25.0.2`) |
-| **Spring Boot** | `4.0.10` | Linha 4.0 alinhada ao repositório atualizado `acenelio/workshop-springboot4-mongodb` |
-| **Build Tool** | Maven Wrapper (`mvnw.cmd`) | Dispensa instalação global do Maven |
-| **Web Starter** | `spring-boot-starter-webmvc` | Nome modularizado do starter MVC no Spring Boot 4 |
-| **Data Starter** | `spring-boot-starter-data-mongodb` | Integração Spring Data + Driver MongoDB |
-| **Banco de Dados** | MongoDB Community + Compass | Banco local `workshop_mongo` na porta `27017` |
-
-### Diferenças importantes em relação ao PDF original (Spring Boot 1.x/2.x → 4.x)
-
-1. **Propriedade de conexão MongoDB:** no Spring Boot 4, o prefixo mudou de `spring.data.mongodb.uri` para **`spring.mongodb.uri`** (já configurado em `src/main/resources/application.properties`).
-2. **Pacote Servlet:** use `jakarta.servlet.http.HttpServletRequest` (não `javax.servlet...`) em `ResourceExceptionHandler`.
-3. **Métodos do `MongoRepository`:**
-   - `repo.findOne(id)` → **`repo.findById(id)`** (retorna `Optional<T>`, usar `.orElseThrow(...)`).
-   - `repo.save(Arrays.asList(...))` → **`repo.saveAll(Arrays.asList(...))`**.
-   - `repo.delete(id)` → **`repo.deleteById(id)`**.
-4. **Atualização (`update`):** reutilizar `findById(obj.getId())` internamente para já lançar `ObjectNotFoundException` se o ID não existir.
+- **`user`**: armazena os usuários e mantém referências *lazy* (`@DBRef(lazy = true)`) para seus posts.
+- **`post`**: armazena as publicações com os dados resumidos do autor (`AuthorDTO`) e a lista de comentários (`CommentDTO`) aninhados no próprio documento.
 
 ---
 
-## 6. Catálogo Completo de Endpoints REST
+## Endpoints da API
 
 ### Usuários (`/users`)
 
-| Método | Rota | Descrição | Retorno esperado |
+| Método | Rota | Descrição | Status |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/users` | Lista todos os usuários | `200 OK` — `List<UserDTO>` |
-| `GET` | `/users/{id}` | Busca usuário por ID | `200 OK` — `UserDTO` (ou `404 Not Found`) |
-| `POST` | `/users` | Insere novo usuário | `201 Created` + header `Location` |
-| `DELETE` | `/users/{id}` | Remove usuário por ID | `204 No Content` (ou `404 Not Found`) |
-| `PUT` | `/users/{id}` | Atualiza `name` e `email` do usuário | `204 No Content` (ou `404 Not Found`) |
-| `GET` | `/users/{id}/posts` | Lista os posts de um usuário (carregamento lazy via `@DBRef`) | `200 OK` — `List<Post>` |
+| `GET` | `/users` | Lista todos os usuários (`UserDTO`) | `200 OK` |
+| `GET` | `/users/{id}` | Busca um usuário por ID | `200 OK` / `404 Not Found` |
+| `POST` | `/users` | Cadastra um novo usuário | `201 Created` (`Location`) |
+| `PUT` | `/users/{id}` | Atualiza `name` e `email` do usuário | `204 No Content` / `404 Not Found` |
+| `DELETE` | `/users/{id}` | Remove um usuário por ID | `204 No Content` / `404 Not Found` |
+| `GET` | `/users/{id}/posts` | Lista os posts de um usuário | `200 OK` / `404 Not Found` |
 
 ### Posts (`/posts`)
 
-| Método | Rota | Descrição | Retorno esperado |
+| Método | Rota | Descrição | Status |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/posts/{id}` | Busca post completo por ID (com autor e comentários) | `200 OK` — `Post` (ou `404 Not Found`) |
-| `GET` | `/posts/titlesearch?text=...` | Busca posts cujo título contém o texto (case-insensitive) | `200 OK` — `List<Post>` |
-| `GET` | `/posts/fullsearch?text=...&minDate=...&maxDate=...` | Busca posts por texto (em `title`, `body` ou `comments.text`) e intervalo de datas (`yyyy-MM-dd`) | `200 OK` — `List<Post>` |
+| `GET` | `/posts/{id}` | Busca um post completo por ID (com autor e comentários) | `200 OK` / `404 Not Found` |
+| `GET` | `/posts/titlesearch?text=...` | Busca posts por texto no título (*case-insensitive* via `$regex`) | `200 OK` |
+| `GET` | `/posts/fullsearch?text=...&minDate=...&maxDate=...` | Busca posts por texto (título, corpo ou comentários) e intervalo de datas (`yyyy-MM-dd`) | `200 OK` |
+
+Uma coleção pronta com exemplos de todas as requisições está disponível em [`docs/requests.http`](docs/requests.http).
 
 ---
 
-## 7. Como Preparar o Ambiente e Executar
+## Como executar
 
-### Passo 1 — Instalar MongoDB Community Server e MongoDB Compass
+### Pré-requisitos
 
-> No seu Windows, o **Java 25 LTS** e o **Git** já estão instalados, e o projeto usa o **Maven Wrapper** (`.\mvnw.cmd`). Falta apenas instalar o MongoDB!
+- **Java 25** instalado e configurado no `PATH`
+- **MongoDB** em execução localmente na porta padrão `27017` (ou uma URI do MongoDB Atlas)
 
-**Opção A — Via `winget` (PowerShell):**
-```powershell
-winget install MongoDB.Server
-winget install MongoDB.Compass.Full
+### 1. Clonar o repositório
+
+```bash
+git clone https://github.com/YgtrZzz/workshop-springboot4-mongodb.git
+cd workshop-springboot4-mongodb
 ```
 
-**Opção B — Instaladores oficiais:**
-- MongoDB Community Server: https://www.mongodb.com/try/download/community
-- MongoDB Compass (GUI): https://www.mongodb.com/products/compass
+### 2. Configurar a conexão (opcional)
 
-*(Alternativa em nuvem sem instalar nada localmente: criar um cluster gratuito no **MongoDB Atlas** e trocar `spring.mongodb.uri` em `src/main/resources/application.properties`.)*
+Por padrão, a aplicação conecta ao MongoDB local em `src/main/resources/application.properties`:
 
-### Passo 2 — Compilar e executar a aplicação
+```properties
+spring.mongodb.uri=mongodb://localhost:27017/workshop_mongo
+```
 
-Na raiz do projeto:
+### 3. Executar a aplicação
 
+**Windows (PowerShell / CMD):**
 ```powershell
-# Compilar o projeto
-.\mvnw.cmd test-compile
-
-# Subir a aplicação Spring Boot (porta padrão 8080)
 .\mvnw.cmd spring-boot:run
 ```
 
+**Linux / macOS:**
+```bash
+./mvnw spring-boot:run
+```
+
+Ao iniciar, a aplicação sobe na porta **`8080`** e executa automaticamente a classe `Instantiation`, populando o banco `workshop_mongo` com usuários, posts e comentários de exemplo.
+
+### 4. Executar os testes automatizados
+
+```powershell
+# Windows
+.\mvnw.cmd test
+
+# Linux / macOS
+./mvnw test
+```
+
+Os testes rodam sob o perfil `test` (`@ActiveProfiles("test")`), isolados da carga inicial e sem necessidade de uma instância ativa do MongoDB.
+
 ---
 
-## 8. Próximos Passos
+## Referência
 
-Siga o guia detalhado etapa por etapa em **[docs/ROTEIRO.md](docs/ROTEIRO.md)** e valide cada endpoint usando **[docs/requests.http](docs/requests.http)**.
+Projeto desenvolvido com base no curso *Programação Orientada a Objetos com Java* — Prof. Dr. Nelio Alves (Educandoweb), atualizado para Spring Boot 4 e Java 25.
